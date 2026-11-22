@@ -1,0 +1,12 @@
+[Unit]
+Description=STAPM tau hack (dynamic STAPM time constant controller)
+After=multi-user.target
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/stapm-hack
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
