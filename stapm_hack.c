@@ -59,16 +59,16 @@ int main(void)
 		return 1;
 	}
 
-	float slow_time = get_slow_time(ry);
-	uint32_t cool_tau = (uint32_t)(slow_time * 1.2f);
+	uint32_t cool_tau = 2u;
 	printf("cpu family=%d bios_if_ver=%d table_ver=0x%08x table_size=%zu\n",
 	       (int)get_cpu_family(ry), get_bios_if_ver(ry),
 	       get_table_ver(ry), get_table_size(ry));
-	printf("loop: 250ms interval; if PPT_SLOW_VALUE < STAPM_VALUE or PPT_FAST_VALUE < STAPM_VALUE set STAPM tau = %u (1.2*SlowPPTTimeConst) else 1000\n", (unsigned)cool_tau);
-	printf("ctrl\tstapm_W\tppt_slow_W\tppt_fast_W\ttarget_tau_s\tset_rc\n");
+	printf("loop: load=1000ms cool=100ms; enter cool if PPT_FAST < 0.8*STAPM; leave cool if PPT_FAST > STAPM; cool tau=%u load tau=1000\n", (unsigned)cool_tau);
+	printf("ts\tctrl\tstapm_W\tppt_slow_W\tppt_fast_W\ttarget_tau_s\tset_rc\n");
 
 	uint32_t last_tau = UINT32_MAX;
-	struct timespec ts = { .tv_sec = 0, .tv_nsec = 250000000L }; /* 250 ms */
+	int cool_state = 0;
+	struct timespec ts = { .tv_sec = 1, .tv_nsec = 0 }; /* default: load 1000 ms */
 	for (;;) {
 		nanosleep(&ts, NULL);
 
@@ -82,18 +82,28 @@ int main(void)
 		float slow_value = get_slow_value(ry);
 		float fast_value = get_fast_value(ry);
 
-		int cool = (slow_value < stapm_value) || (fast_value < stapm_value);
-		uint32_t target_tau = cool ? cool_tau : 1000u;
+		if (fast_value > stapm_value)
+			cool_state = 0;
+		else if (fast_value < 0.8f * stapm_value)
+			cool_state = 1;
+
+		uint32_t target_tau = cool_state ? cool_tau : 1000u;
 		int set_rc = 0;
 		if (target_tau != last_tau) {
 			set_rc = set_stapm_time(ry, target_tau);
 			last_tau = target_tau;
 		}
 
-		printf("%s\t%.3f\t%.3f\t%.3f\t%u\t%d\n",
-		       cool ? "cool" : "load",
+		struct timespec now;
+		clock_gettime(CLOCK_REALTIME, &now);
+		printf("%lld.%03ld\t%s\t%.3f\t%.3f\t%.3f\t%u\t%d\n",
+		       (long long)now.tv_sec, now.tv_nsec / 1000000L,
+		       cool_state ? "cool" : "load",
 		       stapm_value, slow_value, fast_value, target_tau, set_rc);
 		fflush(stdout);
+
+		ts.tv_sec = cool_state ? 0 : 1;
+		ts.tv_nsec = cool_state ? 100000000L : 0;
 	}
 
 	cleanup_ryzenadj(ry);

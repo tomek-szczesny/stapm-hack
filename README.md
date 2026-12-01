@@ -19,28 +19,29 @@ another burst is allowed.
 
 `stapm-hack` modifies tau in real time to influence this averaging behavior:
 
-- **Under load**: when current power is higher than the accumulated STAPM value,
-  tau is set to the maximum. This makes the accumulated average rise as slowly as
-  possible, allowing the higher-power burst to last longer.
-- **During cooldown**: when CPU power drops below the accumulated STAPM value
-  (PPT fast/slow value below STAPM value), tau is reduced to `1.2 * SlowPPTTimeConst`.
+- **Under load**: while the CPU is drawing significant power, tau is kept at the
+  maximum. This makes the accumulated average rise as slowly as possible, allowing
+  the higher-power burst to last longer.
+- **During cooldown**: when fast PPT power drops below 80% of the accumulated STAPM
+  value, the controller enters a cooldown state and reduces tau to `2` seconds.
   This makes the STAPM average decay much faster, so the budget recovers sooner.
+  It returns to load state when fast PPT power rises above the STAPM value.
 
 The effect is not a firmware power-limit increase; it is a runtime manipulation
 of how quickly the STAPM averaging window reacts.
 
 ## How it works
 
-Every 250 ms the program:
+The controller polls the Ryzen SMU PM table through `libryzenadj`:
 
-1. Refreshes the Ryzen SMU PM table through `libryzenadj`.
-2. Reads `STAPM VALUE`, `PPT FAST VALUE`, and `PPT SLOW VALUE`.
-3. Reads `SlowPPTTimeConst` once at startup and uses it as the cooldown base.
-4. Applies:
-   - if `PPT_SLOW_VALUE < STAPM_VALUE || PPT_FAST_VALUE < STAPM_VALUE`:  
-     `set_stapm_time(1.2 * SlowPPTTimeConst)`
-   - otherwise:  
-     `set_stapm_time(1000)` (SMU may clamp to its maximum)
+- **Load state (default)**: polled every 1000 ms. STAPM tau is set to `1000`
+  (SMU may clamp to its maximum).
+- **Cool state**: polled every 100 ms. STAPM tau is set to `2` seconds.
+
+State transitions use hysteresis to avoid frequent switching:
+
+- Enter **cool** when `PPT_FAST_VALUE < 0.8 * STAPM_VALUE`.
+- Leave **cool** / enter **load** when `PPT_FAST_VALUE > STAPM_VALUE`.
 
 SMU writes are only issued when the target tau changes.
 
@@ -78,7 +79,7 @@ The program logs tab-separated status lines to stdout (suitable for `journalctl`
 when run as a service):
 
 ```text
-ctrl	stapm_W	ppt_slow_W	ppt_fast_W	target_tau_s	set_rc
+ts	ctrl	stapm_W	ppt_slow_W	ppt_fast_W	target_tau_s	set_rc
 ```
 
 ## Install as a systemd service
